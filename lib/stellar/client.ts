@@ -6,10 +6,17 @@ import {
   Memo,
   Networks,
   Operation,
-  StrKey,
   TransactionBuilder,
 } from "@stellar/stellar-sdk";
+import { auditEntryNames, sanitizeTaskId } from "./audit";
 import { STELLAR_TESTNET } from "./config";
+import {
+  createHorizonServer,
+  PreflightError,
+  preflightSettlement,
+} from "./preflight";
+
+export { sanitizeTaskId };
 
 export type SettlementRequest = {
   taskId: string;
@@ -36,12 +43,16 @@ export class StellarTestnetClient {
   private readonly server: Horizon.Server;
   private readonly signer: Keypair;
 
-  constructor(secret: string, horizonUrl = STELLAR_TESTNET.horizonUrl) {
+  constructor(
+    secret: string,
+    horizon: string | Horizon.Server = STELLAR_TESTNET.horizonUrl
+  ) {
     if (!secret) {
       throw new Error("STELLAR_EXECUTOR_SECRET is required for testnet execution");
     }
     this.signer = Keypair.fromSecret(secret);
-    this.server = new Horizon.Server(horizonUrl);
+    this.server =
+      typeof horizon === "string" ? createHorizonServer(horizon) : horizon;
   }
 
   get publicKey(): string {
@@ -49,13 +60,17 @@ export class StellarTestnetClient {
   }
 
   async settleAndRecordAudit(request: SettlementRequest): Promise<SettlementResult> {
-    if (!StrKey.isValidEd25519PublicKey(request.destination)) {
-      throw new Error("STELLAR_EXECUTION_DESTINATION must be a valid G... account");
+    const { report, sourceAccount } = await preflightSettlement(this.server, {
+      source: this.publicKey,
+      destination: request.destination,
+      amountXlm: request.amountXlm,
+      taskId: request.taskId,
+    });
+    if (!report.ok || !report.estimate || !sourceAccount) {
+      throw new PreflightError(report);
     }
 
-    const source = await this.server.loadAccount(this.publicKey);
-    const baseFee = await this.server.fetchBaseFee();
-    const auditKey = `audit.${sanitizeTaskId(request.taskId)}`;
+    const { auditKey, ...entryNames } = auditEntryNames(request.taskId);
     const auditPayload = JSON.stringify({
       taskId: request.taskId,
       participants: request.participants,
@@ -69,8 +84,8 @@ export class StellarTestnetClient {
       .update(request.participants.join(","))
       .digest("hex");
 
-    const transaction = new TransactionBuilder(source, {
-      fee: String(baseFee),
+    const transaction = new TransactionBuilder(sourceAccount, {
+      fee: String(report.estimate.baseFee),
       networkPassphrase: Networks.TESTNET,
     })
       .addOperation(
@@ -80,16 +95,16 @@ export class StellarTestnetClient {
           amount: request.amountXlm,
         })
       )
-      .addOperation(Operation.manageData({ name: `${auditKey}.sha256`, value: auditDigest }))
+      .addOperation(Operation.manageData({ name: entryNames.digest, value: auditDigest }))
       .addOperation(
         Operation.manageData({
-          name: `${auditKey}.risk`,
+          name: entryNames.risk,
           value: `${request.riskDecision}:${request.riskScore ?? "n/a"}`,
         })
       )
       .addOperation(
         Operation.manageData({
-          name: `${auditKey}.agents`,
+          name: entryNames.agents,
           value: participantDigest,
         })
       )
@@ -114,8 +129,4 @@ export class StellarTestnetClient {
       amountXlm: request.amountXlm,
     };
   }
-}
-
-export function sanitizeTaskId(taskId: string): string {
-  return taskId.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 12) || "task";
 }

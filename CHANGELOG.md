@@ -3,6 +3,14 @@
 All notable AgentMesh changes are documented here. The project uses semantic
 versioning for repository releases while it remains experimental.
 
+## [Unreleased]
+
+### Added
+
+- Read-only settlement preflight, shared by the execution path and the
+  `pnpm stellar:preflight` operator command. Insufficient funds, malformed
+  amounts, and missing accounts now fail before signing.
+
 ## [0.1.0] - 2026-12-13
 
 First public Testnet reference release.

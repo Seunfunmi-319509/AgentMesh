@@ -47,7 +47,8 @@ Because payment and audit operations share one envelope, Stellar&apos;s transact
 - Bootstrap writes `.env.local` with filesystem mode `0600` and does not print secrets.
 - Every execution explicitly uses `Networks.TESTNET`.
 - Public keys are validated with Stellar StrKey before transaction construction.
-- Horizon provides sequence numbers and fee data immediately before signing.
+- Horizon provides sequence numbers, fee data, and the base reserve immediately before signing.
+- A read-only preflight confirms that Horizon serves Testnet before anything is signed.
 - Mainnet is intentionally unsupported by the current client.
 
 ## Failure behavior
@@ -55,6 +56,7 @@ Because payment and audit operations share one envelope, Stellar&apos;s transact
 - Missing agent accounts stop discovery with a visible event.
 - A non-evaluator peer cannot invoke execution.
 - Missing or invalid signing configuration fails before submission.
+- A settlement preflight failure (malformed amount, missing account, insufficient funds, or unavailable Horizon) produces an `execution.failed` event before signing. See the [runbook](./STELLAR_TESTNET.md#preflight-a-settlement) for its assumptions.
 - Horizon rejection produces an `execution.failed` event.
 - A rejected risk decision completes without a payment transaction.
 

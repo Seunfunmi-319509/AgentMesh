@@ -70,9 +70,10 @@ You'll need Node.js **22.12+**, pnpm, and a Groq or Anthropic API key to run the
 pnpm install
 pnpm stellar:bootstrap
 pnpm stellar:verify
+pnpm stellar:preflight
 ```
 
-Bootstrap creates or reuses four disposable Testnet accounts, funds missing accounts through Friendbot, and writes the three agent profiles to Stellar. It saves the testnet seeds in the ignored `.env.local` file. Add `GROQ_API_KEY` or `ANTHROPIC_API_KEY` to that file. If both are set, AgentMesh selects Groq.
+Bootstrap creates or reuses four disposable Testnet accounts, funds missing accounts through Friendbot, and writes the three agent profiles to Stellar. It saves the testnet seeds in the ignored `.env.local` file. The read-only [preflight](./STELLAR_TESTNET.md#preflight-a-settlement) reports whether the executor can cover a settlement. Add `GROQ_API_KEY` or `ANTHROPIC_API_KEY` to that file. If both are set, AgentMesh selects Groq.
 
 Start the backend and web app together from the repository root.
 
