@@ -48,6 +48,10 @@ async function main(): Promise<void> {
     }
   );
 
+  if (report.failures.some(({ code }) => code === "invalid_source" || code === "invalid_destination")) {
+    throw new Error("Source and destination must be public G-addresses.");
+  }
+
   if (values.json) {
     console.log(
       JSON.stringify(

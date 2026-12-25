@@ -18,6 +18,8 @@ import {
 
 export { sanitizeTaskId };
 
+import { withAccountLock, withDeadline } from "./account-lock";
+
 export type SettlementRequest = {
   taskId: string;
   destination: string;
@@ -26,6 +28,8 @@ export type SettlementRequest = {
   riskScore?: number;
   riskDecision: "approved" | "rejected";
   outcome: string;
+  shouldSubmit?: () => boolean;
+  onSubmissionStarted?: (txHash: string) => void;
 };
 
 export type SettlementResult = {
@@ -39,20 +43,30 @@ export type SettlementResult = {
   amountXlm: string;
 };
 
+/** The Horizon calls a settlement makes. */
+export type SettlementServer = Horizon.Server;
+
+/** A transaction is invalid after this long, so an unanswered one can no longer apply. */
+const TRANSACTION_TIMEOUT_SECONDS = 60;
+/** Longest one Horizon call may hold the account queue. */
+export const HORIZON_DEADLINE_MS = 90_000;
+
 export class StellarTestnetClient {
-  private readonly server: Horizon.Server;
+  private readonly server: SettlementServer;
+  private readonly deadlineMs: number;
   private readonly signer: Keypair;
 
   constructor(
     secret: string,
-    horizon: string | Horizon.Server = STELLAR_TESTNET.horizonUrl
+    horizonUrl: string | Horizon.Server = STELLAR_TESTNET.horizonUrl,
+    { server, deadlineMs = HORIZON_DEADLINE_MS }: { server?: SettlementServer; deadlineMs?: number } = {}
   ) {
     if (!secret) {
       throw new Error("STELLAR_EXECUTOR_SECRET is required for testnet execution");
     }
     this.signer = Keypair.fromSecret(secret);
-    this.server =
-      typeof horizon === "string" ? createHorizonServer(horizon) : horizon;
+    this.server = server ?? (typeof horizonUrl === "string" ? createHorizonServer(horizonUrl) : horizonUrl);
+    this.deadlineMs = deadlineMs;
   }
 
   get publicKey(): string {
@@ -60,6 +74,12 @@ export class StellarTestnetClient {
   }
 
   async settleAndRecordAudit(request: SettlementRequest): Promise<SettlementResult> {
+    // Held from reading the sequence until Horizon answers, so two tasks never
+    // build on the same sequence number. Other source accounts do not wait.
+    return withAccountLock(this.publicKey, () => this.submitSettlement(request));
+  }
+
+  private async submitSettlement(request: SettlementRequest): Promise<SettlementResult> {
     const { report, sourceAccount } = await preflightSettlement(this.server, {
       source: this.publicKey,
       destination: request.destination,
@@ -109,11 +129,22 @@ export class StellarTestnetClient {
         })
       )
       .addMemo(Memo.text(`agentmesh:${sanitizeTaskId(request.taskId)}`.slice(0, 28)))
-      .setTimeout(60)
+      .setTimeout(TRANSACTION_TIMEOUT_SECONDS)
       .build();
 
     transaction.sign(this.signer);
-    const result = await this.server.submitTransaction(transaction);
+    if (request.shouldSubmit && !request.shouldSubmit()) {
+      throw new Error("Stellar submission cancelled before submission");
+    }
+    const txHash = Buffer.from(transaction.hash()).toString("hex");
+    request.onSubmissionStarted?.(txHash);
+    // Submitted once. If the answer is lost the outcome is unknown, so it is
+    // reported with its hash and never sent again from here.
+    const result = await withDeadline(
+      this.server.submitTransaction(transaction),
+      this.deadlineMs,
+      `submitting transaction ${Buffer.from(transaction.hash()).toString("hex")}; check it before retrying`
+    );
     if (!result.successful) {
       throw new Error(`Stellar transaction ${result.hash} was not successful`);
     }
@@ -130,3 +161,4 @@ export class StellarTestnetClient {
     };
   }
 }
+
